@@ -1,0 +1,1008 @@
+{
+  "name": "Voice AI Appointment Scheduler with Google & Airtable",
+  "nodes": [
+    {
+      "id": "5538b25f-075d-560b-8e5d-9ffbc882b835",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        240,
+        120
+      ],
+      "parameters": {
+        "content": "## Vapi AI receptionist - HVAC scheduler\n**Setup**\n1. Vapi: create 4 *server tools* (function tools) that all use this workflow's **Vapi Webhook** production URL:\n   - `check_availability` (`date` YYYY-MM-DD)\n   - `book_appointment` (`name`, `phone`, `address`, `service`, `start` ISO-8601)\n   - `reschedule_appointment` (`phone`, `new_start` ISO-8601)\n   - `cancel_appointment` (`phone`)\n2. Vapi: set the assistant **Server URL** to the same URL and enable the `end-of-call-report` server message.\n3. Airtable base needs 2 tables:\n   - **Appointments**: Name, Phone, Address, Service, Start (text), Event ID, Status\n   - **Call Logs**: Call ID, Phone, Summary, Transcript, Recording URL, Ended Reason, Duration (s)\n4. Replace `YOUR_...` placeholders, set business hours (9-17) / timezone (America/Chicago) in **Check Calendar** and **Free Slots**, and assign credentials.\nNote: handles one tool call per request (Vapi's default).",
+        "height": 400,
+        "width": 560,
+        "color": 4
+      }
+    },
+    {
+      "id": "f72ae145-e33b-5afa-956f-f31496cd4477",
+      "name": "Vapi Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        630
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi-hvac-scheduler",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "779cabac-21bf-5a6a-8b15-e3137ef29fe8"
+    },
+    {
+      "id": "4fefd727-f0ce-5bef-bdeb-8854ccd52a75",
+      "name": "Parse Vapi Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        510,
+        630
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || {};\nconst msg = body.message || {};\nconst type = msg.type;\n\nif (type === 'tool-calls' || type === 'tool_calls') {\n  const list = msg.toolCallList\n    || (msg.toolWithToolCallList || []).map(t => t.toolCall)\n    || msg.toolCalls || [];\n  const tc = list[0];\n  if (!tc) return [{ json: { route: 'ignore' } }];\n  let args = tc.arguments !== undefined ? tc.arguments : (tc.function && tc.function.arguments) || {};\n  if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }\n  return [{ json: {\n    route: tc.name || (tc.function && tc.function.name),\n    toolCallId: tc.id,\n    args,\n    callId: msg.call && msg.call.id,\n    customerNumber: msg.call && msg.call.customer && msg.call.customer.number\n  }}];\n}\n\nif (type === 'end-of-call-report') {\n  const art = msg.artifact || {};\n  return [{ json: {\n    route: 'call_report',\n    callId: msg.call && msg.call.id,\n    customerNumber: msg.call && msg.call.customer && msg.call.customer.number,\n    summary: msg.summary || (msg.analysis && msg.analysis.summary) || '',\n    transcript: msg.transcript || art.transcript || '',\n    recordingUrl: msg.recordingUrl || art.recordingUrl || '',\n    endedReason: msg.endedReason || '',\n    duration: msg.durationSeconds || ''\n  }}];\n}\n\nreturn [{ json: { route: 'ignore' } }];"
+      }
+    },
+    {
+      "id": "56341d5a-9209-506f-aad6-2952e21ead9b",
+      "name": "Route Request",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        780,
+        630
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "85cb2c30-15ab-515d-82b2-81ad6bd1bfd4",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "check_availability"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renamedOutput": true,
+              "outputKey": "check_availability"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "53b9fbb0-885e-5637-a1a9-89bc932afbba",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "book_appointment"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renamedOutput": true,
+              "outputKey": "book_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "618433a3-3348-520d-b74e-ebe52bf82f49",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "reschedule_appointment"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renamedOutput": true,
+              "outputKey": "reschedule_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9546ab26-cf56-5c8c-b169-ed1cec6fe321",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "cancel_appointment"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renamedOutput": true,
+              "outputKey": "cancel_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f3a20ce7-b52e-57bf-ab59-ef16d289122b",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "call_report"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renamedOutput": true,
+              "outputKey": "call_report"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "b76a923a-a15c-5906-8f8a-897f0f5463bf",
+      "name": "Check Calendar",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1050,
+        120
+      ],
+      "parameters": {
+        "resource": "calendar",
+        "operation": "availability",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_CALENDAR_ID_OR_EMAIL",
+          "mode": "id"
+        },
+        "timeMin": "={{ DateTime.fromISO($json.args.date, { zone: 'America/Chicago' }).set({ hour: 9 }).toISO() }}",
+        "timeMax": "={{ DateTime.fromISO($json.args.date, { zone: 'America/Chicago' }).set({ hour: 17 }).toISO() }}",
+        "options": {
+          "outputFormat": "raw"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "id": "91aef425-c692-56d5-b032-9f770553e0ed",
+      "name": "Free Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        120
+      ],
+      "parameters": {
+        "jsCode": "const TZ = 'America/Chicago';\nconst cal = $input.first().json;\nconst ctx = $('Parse Vapi Payload').first().json;\nconst busy = Object.values(cal.calendars || {})\n  .flatMap(c => c.busy || [])\n  .map(b => [new Date(b.start).getTime(), new Date(b.end).getTime()]);\nconst start = new Date(cal.timeMin).getTime();\nconst end = new Date(cal.timeMax).getTime();\nconst HOUR = 3600000;\nconst slots = [];\nfor (let t = start; t + HOUR <= end; t += HOUR) {\n  if (!busy.some(([s, e]) => t < e && t + HOUR > s)) {\n    slots.push({\n      label: new Date(t).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }),\n      start: new Date(t).toISOString()\n    });\n  }\n}\nconst result = JSON.stringify({ date: ctx.args.date, timezone: TZ, available_slots: slots });\nreturn [{ json: { response: { results: [{ toolCallId: ctx.toolCallId, result }] } } }];"
+      }
+    },
+    {
+      "id": "a30e6707-b52b-52eb-85e6-1e2a7607e43d",
+      "name": "Create Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1050,
+        290
+      ],
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_CALENDAR_ID_OR_EMAIL",
+          "mode": "id"
+        },
+        "start": "={{ $json.args.start }}",
+        "end": "={{ DateTime.fromISO($json.args.start).plus({ hours: 1 }).toISO() }}",
+        "useDefaultReminders": true,
+        "additionalFields": {
+          "summary": "={{ 'HVAC: ' + ($json.args.service || 'Service') + ' - ' + ($json.args.name || 'Customer') }}",
+          "location": "={{ $json.args.address || '' }}",
+          "description": "={{ 'Phone: ' + ($json.args.phone || $json.customerNumber || 'n/a') + '\\nBooked by AI receptionist' }}"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "id": "a76cb40c-11f9-5e63-89b0-ed00b6eaff49",
+      "name": "Save Appointment",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        290
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Appointments",
+          "mode": "id"
+        },
+        "operation": "create",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ $('Parse Vapi Payload').item.json.args.name }}",
+            "Phone": "={{ $('Parse Vapi Payload').item.json.args.phone || $('Parse Vapi Payload').item.json.customerNumber }}",
+            "Address": "={{ $('Parse Vapi Payload').item.json.args.address }}",
+            "Service": "={{ $('Parse Vapi Payload').item.json.args.service }}",
+            "Start": "={{ $('Parse Vapi Payload').item.json.args.start }}",
+            "Event ID": "={{ $json.id }}",
+            "Status": "Booked"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "84a8cc6d-0e58-5ce0-b82c-bfa6ef15ab11",
+      "name": "Booked Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1590,
+        290
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Parse Vapi Payload').first().json;\nconst result = JSON.stringify({ booked: true, start: ctx.args.start, message: 'Appointment confirmed.' });\nreturn [{ json: { response: { results: [{ toolCallId: ctx.toolCallId, result }] } } }];"
+      }
+    },
+    {
+      "id": "3bd30d26-5060-50dd-acde-1e0d2446cfe7",
+      "name": "Find Appointment (Reschedule)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1050,
+        460
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Appointments",
+          "mode": "id"
+        },
+        "operation": "search",
+        "filterByFormula": "=AND({Phone}='{{ $json.args.phone || $json.customerNumber }}', {Status}='Booked')",
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a93c4020-3302-507a-9f47-fc420f9341c9",
+      "name": "Found? (Reschedule)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9657cfa6-c771-557b-aa9b-2e602d4844df",
+              "leftValue": "={{ $json.id }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "56538790-919e-52e3-991d-f76dd49c4bdc",
+      "name": "Update Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1590,
+        460
+      ],
+      "parameters": {
+        "resource": "event",
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_CALENDAR_ID_OR_EMAIL",
+          "mode": "id"
+        },
+        "eventId": "={{ $json['Event ID'] }}",
+        "useDefaultReminders": true,
+        "updateFields": {
+          "start": "={{ $('Parse Vapi Payload').item.json.args.new_start }}",
+          "end": "={{ DateTime.fromISO($('Parse Vapi Payload').item.json.args.new_start).plus({ hours: 1 }).toISO() }}"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "id": "70ccc645-3f30-5d57-bb1d-533baf22e12b",
+      "name": "Update Appointment Record",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1860,
+        460
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Appointments",
+          "mode": "id"
+        },
+        "operation": "update",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $('Find Appointment (Reschedule)').item.json.id }}",
+            "Start": "={{ $('Parse Vapi Payload').item.json.args.new_start }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "01fc4047-bc79-5856-9df1-4b269f82ed92",
+      "name": "Rescheduled Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2130,
+        460
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Parse Vapi Payload').first().json;\nconst result = JSON.stringify({ rescheduled: true, new_start: ctx.args.new_start });\nreturn [{ json: { response: { results: [{ toolCallId: ctx.toolCallId, result }] } } }];"
+      }
+    },
+    {
+      "id": "b9bc804c-40d6-5af9-b0e3-f39863cf9378",
+      "name": "Find Appointment (Cancel)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1050,
+        800
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Appointments",
+          "mode": "id"
+        },
+        "operation": "search",
+        "filterByFormula": "=AND({Phone}='{{ $json.args.phone || $json.customerNumber }}', {Status}='Booked')",
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "82d0cba0-4451-56d4-b080-fb3d6f792da6",
+      "name": "Found? (Cancel)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9657cfa6-c771-557b-aa9b-2e602d4844df",
+              "leftValue": "={{ $json.id }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2748633c-b4ed-5e6b-aac1-637242064c34",
+      "name": "Delete Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1590,
+        800
+      ],
+      "parameters": {
+        "resource": "event",
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_CALENDAR_ID_OR_EMAIL",
+          "mode": "id"
+        },
+        "eventId": "={{ $json['Event ID'] }}",
+        "options": {}
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "id": "aba196db-88dc-5b4a-8e08-2efb862417b5",
+      "name": "Mark Cancelled",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1860,
+        800
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Appointments",
+          "mode": "id"
+        },
+        "operation": "update",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $('Find Appointment (Cancel)').item.json.id }}",
+            "Status": "Cancelled"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "e931d96b-e2e1-5aad-922b-b132b7230067",
+      "name": "Cancelled Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2130,
+        800
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Parse Vapi Payload').first().json;\nconst result = JSON.stringify({ cancelled: true });\nreturn [{ json: { response: { results: [{ toolCallId: ctx.toolCallId, result }] } } }];"
+      }
+    },
+    {
+      "id": "1c084fad-f7f4-5f83-8c7f-772bab7313f5",
+      "name": "Not Found Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1590,
+        1140
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Parse Vapi Payload').first().json;\nconst result = JSON.stringify({ found: false, message: 'No upcoming appointment found for that phone number.' });\nreturn [{ json: { response: { results: [{ toolCallId: ctx.toolCallId, result }] } } }];"
+      }
+    },
+    {
+      "id": "7fce1eb9-4bc9-527f-a3c5-def9c2977a9a",
+      "name": "Log Call",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1050,
+        1310
+      ],
+      "parameters": {
+        "resource": "record",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Call Logs",
+          "mode": "id"
+        },
+        "operation": "create",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Call ID": "={{ $json.callId }}",
+            "Phone": "={{ $json.customerNumber }}",
+            "Summary": "={{ $json.summary }}",
+            "Transcript": "={{ $json.transcript }}",
+            "Recording URL": "={{ $json.recordingUrl }}",
+            "Ended Reason": "={{ $json.endedReason }}",
+            "Duration (s)": "={{ $json.duration }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "REPLACE_ME",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "ea0b99fc-cdae-5ffc-9171-2a95b9a88936",
+      "name": "Build Ack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1310
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { response: { ok: true } } }];"
+      }
+    },
+    {
+      "id": "b58c91f4-dd08-512b-b113-83b244d8f0c6",
+      "name": "Respond to Vapi",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2400,
+        630
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.response }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Vapi Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Vapi Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Vapi Payload": {
+      "main": [
+        [
+          {
+            "node": "Route Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Request": {
+      "main": [
+        [
+          {
+            "node": "Check Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Appointment (Reschedule)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Appointment (Cancel)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Calendar": {
+      "main": [
+        [
+          {
+            "node": "Free Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Free Slots": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Save Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Appointment": {
+      "main": [
+        [
+          {
+            "node": "Booked Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booked Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Appointment (Reschedule)": {
+      "main": [
+        [
+          {
+            "node": "Found? (Reschedule)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found? (Reschedule)": {
+      "main": [
+        [
+          {
+            "node": "Update Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Found Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Update Appointment Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Appointment Record": {
+      "main": [
+        [
+          {
+            "node": "Rescheduled Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rescheduled Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Appointment (Cancel)": {
+      "main": [
+        [
+          {
+            "node": "Found? (Cancel)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found? (Cancel)": {
+      "main": [
+        [
+          {
+            "node": "Delete Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Found Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Mark Cancelled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Cancelled": {
+      "main": [
+        [
+          {
+            "node": "Cancelled Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancelled Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not Found Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Call": {
+      "main": [
+        [
+          {
+            "node": "Build Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Ack": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
